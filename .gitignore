@@ -1,0 +1,8 @@
+# Секреты и состояние — НЕ коммитить и не показывать посторонним
+kwork_auth.json
+seen.json
+debug_projects.html
+__pycache__/
+*.pyc
+venv/
+.venv/

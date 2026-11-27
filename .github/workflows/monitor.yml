@@ -1,0 +1,52 @@
+name: kwork-monitor
+
+# Запуск по расписанию + кнопка ручного запуска.
+# */5 — каждые 5 минут (минимум у GitHub; по факту бывает задержка 5-15 мин).
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+# нужно, чтобы коммитить обратно seen.json (память о показанных заказах)
+permissions:
+  contents: write
+
+# не запускать две проверки одновременно
+concurrency:
+  group: kwork-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установить зависимости
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Восстановить сессию Kwork из секрета
+        run: echo "${{ secrets.KWORK_AUTH_B64 }}" | base64 -d > kwork_auth.json
+
+      - name: Проверить ленту и прислать новые заказы
+        env:
+          KWORK_BOT_TOKEN: ${{ secrets.KWORK_BOT_TOKEN }}
+          KWORK_CHAT_ID: ${{ secrets.KWORK_CHAT_ID }}
+        run: python monitor.py --once
+
+      - name: Запомнить показанные заказы (commit seen.json)
+        run: |
+          if [ -n "$(git status --porcelain seen.json)" ]; then
+            git config user.name "kwork-monitor"
+            git config user.email "bot@users.noreply.github.com"
+            git add seen.json
+            git commit -m "seen update [skip ci]"
+            git push
+          fi
