@@ -268,9 +268,68 @@ def run_once(cap: int = 15) -> None:
         browser.close()
 
 
+def run_for(duration_sec: int) -> None:
+    """Один запуск опрашивает ленту несколько раз в течение duration_sec секунд.
+    Для GitHub Actions: плотное покрытие внутри одного прогона, меньше 'пачек'.
+    Запуск: python3 monitor.py --loop-for 240"""
+    cfg = load_config()
+    seen = load_seen()
+    first_time = not SEEN_FILE.exists()
+    interval = int(cfg.get("poll_interval_sec", 90))
+    if not AUTH_FILE.exists():
+        sys.exit("Нет kwork_auth.json — сначала login.py.")
+
+    end = time.time() + duration_sec
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        context = browser.new_context(storage_state=str(AUTH_FILE))
+        page = context.new_page()
+        warned = False
+        while time.time() < end:
+            try:
+                page.goto(PROJECTS_URL, wait_until="domcontentloaded", timeout=45000)
+                try:
+                    page.wait_for_selector('a[href*="/projects/"]', timeout=15000)
+                except PWTimeout:
+                    pass
+                if looks_logged_out(page):
+                    if not warned:
+                        send_telegram(cfg, "⚠️ Kwork: сессия протухла. Запусти login.py и обнови секрет KWORK_AUTH_B64.")
+                        warned = True
+                    break
+                items = page.evaluate(EXTRACT_JS)
+                if first_time and not items:
+                    DEBUG_HTML.write_text(page.content(), encoding="utf-8")
+                hits = 0
+                for p in items:
+                    if p["id"] in seen:
+                        continue
+                    seen.add(p["id"])
+                    if first_time:
+                        continue
+                    if matches(cfg, p):
+                        send_telegram(cfg, format_msg(p))
+                        hits += 1
+                        time.sleep(1)
+                save_seen(seen)
+                print(f"[{time.strftime('%H:%M:%S')}] на странице {len(items)}, новых подходящих {hits}")
+                first_time = False
+            except Exception as e:
+                print(f"[err] {e}")
+            remain = end - time.time()
+            if remain <= 5:
+                break
+            time.sleep(min(interval, int(remain)))
+        browser.close()
+
+
 if __name__ == "__main__":
     try:
-        if "--once" in sys.argv:
+        if "--loop-for" in sys.argv:
+            i = sys.argv.index("--loop-for")
+            secs = int(sys.argv[i + 1]) if i + 1 < len(sys.argv) else 240
+            run_for(secs)
+        elif "--once" in sys.argv:
             run_once()
         else:
             run()
